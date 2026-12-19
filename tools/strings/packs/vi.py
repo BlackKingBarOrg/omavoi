@@ -201,6 +201,11 @@ PACK = {
 
  "models.vram": "VRAM · ",
  "models.sharednote": "Chip đồ họa này dùng chung bộ nhớ của máy, nên thanh này là cả máy. Khi đầy, hệ thống bắt đầu dùng swap và mọi thứ chậm lại.",
+ "models.gpu": "Chạy trên",
+ "models.gpu.auto": "tự động",
+ "models.gpu.note": "Mô hình giọng nói và mọi mô hình AI cục bộ chạy trên card chọn ở đây. Tự động để từng engine tự quyết — với hai card, một mô hình có thể bị chia ra cả hai.",
+ "models.gpu.missing": "Không thấy %1, nên từng engine tự chọn card cho đến khi nó trở lại.",
+ "models.gpu.unseen": "%1 có trong máy này nhưng chưa có driver Vulkan, nên không mô hình nào chạy được trên nó. Cài bằng: sudo pacman -S %2",
  "models.shared": 'Bộ nhớ dùng chung · ',
  "models.needs": "cần",
  "dict.rules": "quy tắc",

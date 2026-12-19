@@ -101,6 +101,22 @@ Item {
                                               Color.foreground.b, 0.28)
 
   readonly property var vramSegments: (payload.vram && payload.vram.segments) || []
+  // Which card the local models run on, and which others they could. No
+  // `cards` is one card in the machine, or a daemon too old to say: nothing to
+  // choose either way.
+  readonly property var gpuInfo: payload.gpu || ({})
+  readonly property string gpuChosen: String(root.gpuInfo.device || "")
+  readonly property var gpuCards: root.gpuInfo.cards || []
+  readonly property var gpuUnseen: root.gpuInfo.unseen || []
+  readonly property bool gpuMissing: root.gpuChosen !== "" && root.gpuInfo.found !== true
+  // A chosen card that is not here keeps its chip, so the choice stays on
+  // screen to be changed rather than looking like "automatic".
+  readonly property var gpuChoices: {
+    var out = [{ v: "", label: root.t("models.gpu.auto") }]
+    root.gpuCards.forEach(function (c) { out.push({ v: c.name, label: c.name }) })
+    if (root.gpuMissing) out.push({ v: root.gpuChosen, label: root.gpuChosen })
+    return out
+  }
   // An integrated GPU has no pool of its own -- the daemon reports system RAM
   // and says so, and the two readings need different words for the same bar.
   readonly property bool unifiedMem: ((payload.vram || {}).unified === true)
@@ -653,6 +669,71 @@ Item {
                       + ((l.pid || 0) > 0 ? "  pid " + l.pid : "")
                 color: Color.foreground
               }
+            }
+          }
+
+          // ---- which card, on a machine with more than one ------------------
+          //
+          // Above the bar because it decides which card the bar is: naming one
+          // puts every local engine on it, and the daemon then reads that card.
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(5)
+            visible: root.gpuCards.length > 1 || root.gpuChosen !== ""
+                     || root.gpuUnseen.length > 0
+
+            RowLayout {
+              Layout.fillWidth: true
+              spacing: Style.space(10)
+              OmText {
+                text: root.t("models.gpu")
+                size: "body"
+                color: Color.muted
+              }
+              Flow {
+                Layout.fillWidth: true
+                spacing: Style.space(6)
+                Repeater {
+                  model: root.gpuChoices
+                  OmChip {
+                    readonly property var choice: modelData
+                    objectName: "gpu:" + choice.v
+                    label: choice.label
+                    on: root.gpuChosen === choice.v
+                    // argv, not a shell string: a card's name has spaces and
+                    // brackets in it.
+                    onClicked: if (!on) root.commandArgs(
+                      ["omavoi", "config", "set", "gpu.device", choice.v])
+                  }
+                }
+              }
+            }
+            OmText {
+              visible: root.gpuMissing
+              Layout.fillWidth: true
+              Layout.maximumWidth: Style.space(680)
+              wrapMode: Text.Wrap
+              text: root.tf("models.gpu.missing", root.gpuChosen)
+              color: tones.warn
+            }
+            Repeater {
+              model: root.gpuUnseen
+              OmText {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Style.space(680)
+                wrapMode: Text.Wrap
+                text: root.t("models.gpu.unseen").replace("%1", modelData.name)
+                                                 .replace("%2", modelData.package)
+                color: Color.muted
+              }
+            }
+            OmText {
+              visible: root.gpuCards.length > 1
+              Layout.fillWidth: true
+              Layout.maximumWidth: Style.space(680)
+              wrapMode: Text.Wrap
+              text: root.t("models.gpu.note")
+              color: Color.muted
             }
           }
 

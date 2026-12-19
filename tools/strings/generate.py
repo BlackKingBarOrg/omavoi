@@ -829,6 +829,21 @@ section("models", {
     "这块显卡和电脑共用内存，所以上面那条是整台电脑的内存。一旦用满，系统会开始用交换空间，整台电脑都会变慢。",
     "ชิปกราฟิกนี้ใช้หน่วยความจำร่วมกับเครื่อง แถบนี้จึงเป็นของทั้งเครื่อง ถ้าเต็ม ระบบจะเริ่มสลับหน่วยความจำและทุกอย่างช้าลง"),
  "models.shared": ("Shared memory · ", "共享内存 · ", "หน่วยความจำร่วม · "),
+ # Which card, on a machine with more than one. Shown above the memory bar,
+ # which then reads that card.
+ "models.gpu":      ("Runs on", "运行在", "ทำงานบน"),
+ "models.gpu.auto": ("automatic", "自动", "อัตโนมัติ"),
+ "models.gpu.note": ("The voice model and every local AI model run on the card chosen here. Automatic leaves it to each engine — with two cards, a model can end up split across both.",
+    "语音模型和所有本地 AI 模型都跑在这里选的显卡上。「自动」交给各个引擎自己决定——有两张卡时，一个模型可能会被拆到两张卡上。",
+    "โมเดลเสียงและโมเดล AI ในเครื่องทุกตัวทำงานบนการ์ดที่เลือกตรงนี้ ถ้าเลือกอัตโนมัติ แต่ละเอนจินจะเลือกเอง — เมื่อมีสองการ์ด โมเดลหนึ่งอาจถูกแบ่งไปอยู่ทั้งสองการ์ด"),
+ "models.gpu.missing": ("%1 is not here, so each engine picks its own card until it is back.",
+    "找不到 %1，在它回来之前由各个引擎自己选卡。",
+    "ไม่พบ %1 แต่ละเอนจินจะเลือกการ์ดเองจนกว่าจะกลับมา"),
+ # A card in the machine that Vulkan does not list -- an AMD card without
+ # RADV -- is not offered, and without this the missing chip reads as a bug.
+ "models.gpu.unseen": ("%1 is in this computer but has no Vulkan driver, so no model can run on it. Install one with: sudo pacman -S %2",
+    "%1 装在这台电脑上，但没有 Vulkan 驱动，所以模型跑不了。安装驱动：sudo pacman -S %2",
+    "%1 อยู่ในเครื่องนี้ แต่ไม่มีไดรเวอร์ Vulkan จึงไม่มีโมเดลไหนทำงานบนมันได้ ติดตั้งด้วย: sudo pacman -S %2"),
  "models.needs":     ("needs", "需要", "ต้องใช้"),
  "models.list.speech": ("voice models",
     "语音模型",

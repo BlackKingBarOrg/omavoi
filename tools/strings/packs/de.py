@@ -204,6 +204,11 @@ PACK = {
 
  "models.vram": "VRAM · ",
  "models.sharednote": "Dieser Grafikchip teilt sich den Arbeitsspeicher, der Balken ist also der ganze Rechner. Läuft er voll, beginnt das System auszulagern und alles wird langsamer.",
+ "models.gpu": "Läuft auf",
+ "models.gpu.auto": "automatisch",
+ "models.gpu.note": "Das Sprachmodell und jedes lokale KI-Modell laufen auf der hier gewählten Karte. Automatisch überlässt das jeder Engine — bei zwei Karten kann ein Modell auf beide verteilt werden.",
+ "models.gpu.missing": "%1 ist nicht da, also wählt jede Engine selbst eine Karte, bis sie zurück ist.",
+ "models.gpu.unseen": "%1 steckt in diesem Rechner, hat aber keinen Vulkan-Treiber, also kann kein Modell darauf laufen. Installieren mit: sudo pacman -S %2",
  "models.shared": 'Gemeinsamer Speicher · ',
  "models.needs": "braucht",
  "dict.rules": "Regeln",

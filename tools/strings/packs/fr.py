@@ -203,6 +203,11 @@ PACK = {
 
  "models.vram": "VRAM · ",
  "models.sharednote": "Cette puce graphique partage la mémoire de l'ordinateur : la barre représente toute la machine. Pleine, le système se met à utiliser le swap et tout ralentit.",
+ "models.gpu": "Tourne sur",
+ "models.gpu.auto": "automatique",
+ "models.gpu.note": "Le modèle vocal et chaque modèle d'IA local tournent sur la carte choisie ici. Automatique laisse chaque moteur décider — avec deux cartes, un modèle peut se retrouver réparti sur les deux.",
+ "models.gpu.missing": "%1 est introuvable : chaque moteur choisit sa carte en attendant son retour.",
+ "models.gpu.unseen": "%1 est dans cet ordinateur mais n'a pas de pilote Vulkan, donc aucun modèle ne peut y tourner. Installez-le avec : sudo pacman -S %2",
  "models.shared": 'Mémoire partagée · ',
  "models.needs": "requiert",
  "dict.rules": "règles",

@@ -200,6 +200,11 @@ PACK = {
 
  "models.vram": "VRAM · ",
  "models.sharednote": "このグラフィックチップはパソコンのメモリを共有しているため、バーはパソコン全体を表します。いっぱいになるとスワップが始まり、全体が遅くなります。",
+ "models.gpu": "実行先",
+ "models.gpu.auto": "自動",
+ "models.gpu.note": "音声モデルとローカルの AI モデルはすべて、ここで選んだカードで動きます。「自動」は各エンジン任せで、カードが 2 枚あると 1 つのモデルが両方に分割されることがあります。",
+ "models.gpu.missing": "%1 が見つからないため、戻るまで各エンジンがカードを選びます。",
+ "models.gpu.unseen": "%1 はこのコンピューターにありますが、Vulkan ドライバーがないためモデルを動かせません。インストール: sudo pacman -S %2",
  "models.shared": '共有メモリ · ',
  "models.needs": "必要",
  "dict.rules": "ルール",
