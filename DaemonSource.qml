@@ -19,6 +19,6 @@ import QtQuick
 // full 40-hex commit.
 QtObject {
   readonly property string repo: "https://github.com/BlackKingBarOrg/omavoi-daemon"
-  readonly property string sha: "946260bfab6d9fa1b3e4dd2ee0a9f1486c72c0ee"
+  readonly property string sha: "cd08c02bb4e859887853d30c5f84f836a25c096d"
   readonly property string spec: "git+" + repo + "@" + sha
 }
