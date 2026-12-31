@@ -41,13 +41,31 @@ Item {
   readonly property bool quiet: link.level > 0 && link.level < 0.02
 
   readonly property color edge: {
-    if (phase === "done") return quiet ? Color.foreground : "#9ece6a"
+    if (phase === "done") return quiet ? Color.foreground : tones.good
     if (phase === "rejected") return Color.muted
-    if (quiet && phase === "recording") return "#e0af68"
+    if (quiet && phase === "recording") return tones.warn
     return Color.accent
   }
 
   IpcLink { id: link }
+
+  Tones { id: tones }
+
+  // Why a take typed nothing, in the interface's language. The daemon's
+  // reason is a sentence for its log -- "only 0.20s, below
+  // audio.min_seconds=0.35" -- and it was going on screen as it was, in
+  // English, over whatever window you were typing into. The History tab
+  // says it the same way and keeps the daemon's words.
+  function dropped(reason) {
+    var r = String(reason || "")
+    var m = r.match(/^only ([\d.]+)s, below/)
+    if (m) return strings.tf("hist.drop.short", Number(m[1]).toFixed(1))
+    if (r === "empty" || r === "nothing left after post-processing"
+        || r.indexOf("all text segments rejected") === 0)
+      return strings.t("hist.drop.nospeech")
+    if (r.indexOf("transcription failed") === 0) return strings.t("hist.drop.failed")
+    return r
+  }
 
   // The overlay's own table. Strings.qml is documented as one instance per
   // root component and had exactly one, in the console — so the surface you
@@ -257,8 +275,14 @@ Item {
           color: root.phase === "done" ? Color.foreground : Color.muted
           elide: Text.ElideRight
           width: Math.min(implicitWidth, Style.space(Math.round(420 * root.sizeScale)))
+          // The reason, when the daemon gave one. This was hardcoded to
+          // "no speech" for every rejection -- so a take dropped because
+          // nothing survived post-processing was reported as one the
+          // microphone never heard, which sends you to the wrong end of the
+          // pipeline. The fallback stays for a rejection with no reason.
           text: root.phase === "done" ? root.doneText
-                                      : strings.t("hud.nospeech")
+                : root.rejectedWhy !== "" ? root.dropped(root.rejectedWhy)
+                : strings.t("hud.nospeech")
         }
 
         // How many rules touched the text. Which ones is a console question;
@@ -268,15 +292,6 @@ Item {
           anchors.verticalCenter: parent.verticalCenter
           color: Color.accent
           text: "·" + root.doneChanges
-        }
-
-        OmText {
-          visible: root.phase === "rejected"
-          anchors.verticalCenter: parent.verticalCenter
-          color: Color.muted
-          elide: Text.ElideRight
-          width: Math.min(implicitWidth, Style.space(260))
-          text: root.rejectedWhy
         }
 
         OmText {

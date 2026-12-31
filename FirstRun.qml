@@ -1,4 +1,5 @@
 import QtQuick
+import "UiLabels.js" as Labels
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
@@ -23,10 +24,42 @@ Flickable {
 
   property var strings: null
   property bool daemonPresent: false
-  // Weights another tool already put on this machine. Reused, never moved.
+  // Candidate weights already on this machine, newline separated. Reused,
+  // never moved.
   property string foundWeights: ""
 
+  // The catalogue's whisper keys, written out because this screen runs before
+  // `omavoi` exists and cannot ask for them. Only whisper's: what another
+  // tool leaves behind is a ggml-*.bin, and Qwen3-ASR's weights are not one.
+  //
+  // "Use what is here" has to name a key that `omavoi model use` will accept,
+  // and it has to be the key for the file that was actually found. It used to
+  // run `model use ggml:large-v3-turbo` whatever the probe turned up, so a
+  // machine carrying any other weights was left pointing at a model that had
+  // never been downloaded.
+  readonly property var catalogue: ["large-v3", "large-v3-turbo",
+                                    "large-v3-q5_0", "large-v3-turbo-q5_0",
+                                    "medium", "small", "base"]
+
+  // The first candidate whose filename maps onto one of those, as
+  // { key, file }. Empty key means there is nothing to reuse and the option
+  // is not offered.
+  readonly property var reuse: {
+    var lines = String(root.foundWeights).split("\n")
+    for (var i = 0; i < lines.length; i++) {
+      var p = lines[i].trim()
+      if (p === "") continue
+      var file = p.substring(p.lastIndexOf("/") + 1)
+      var m = file.match(/^ggml-(.+)\.bin$/)
+      if (m && root.catalogue.indexOf(m[1]) >= 0)
+        return ({ key: "ggml:" + m[1], file: file })
+    }
+    return ({ key: "", file: "" })
+  }
+
   readonly property int pad: Style.space(24)
+
+  Tones { id: tones }
 
   signal finished()
 
@@ -35,8 +68,11 @@ Flickable {
 
   // -- the three answers --------------------------------------------------
   property string lang: ""
-  property string model: ""
-  property string hotkey: ""
+  // Qwen3-ASR even where whisper weights were found. Reusing them used to be
+  // the default because they were the default model, already downloaded;
+  // they are a different and weaker model now, still offered, not chosen.
+  property string model: "ggml:qwen3-asr-1.7b"
+  property string hotkey: "RIGHTCTRL"
 
   // evdev needs group membership, and the group only takes effect at the next
   // login — so this has to be said, not silently fixed.
@@ -46,7 +82,11 @@ Flickable {
     command: ["sh", "-c", "id -nG | tr ' ' '\\n' | grep -qx input"]
     onExited: function (code, status) { root.inInputGroup = code === 0 }
   }
-  Component.onCompleted: { probeGroup.running = true; probeDb.running = true }
+  onStringsChanged: if (root.lang === "" && root.strings) root.lang = root.strings.active
+  Component.onCompleted: {
+    if (root.lang === "") root.lang = root.strings ? root.strings.active : "en"
+    probeGroup.running = true; probeDb.running = true
+  }
 
   // Arch's own rule, not ours: `pacman -S` without -y fetches the versions the
   // local database lists, and a database older than a few days lists versions
@@ -62,7 +102,10 @@ Flickable {
       onStreamFinished: root.dbAgeDays = parseFloat(text.trim()) || 0
     }
   }
-  readonly property bool dbStale: root.dbAgeDays >= 1
+  // Three days, not one: a database a day old installs fine nearly always,
+  // and the warning below asks for a whole-system update on the first screen
+  // a new user sees (UX-14). What it says is a "may", for the same reason.
+  readonly property bool dbStale: root.dbAgeDays >= 3
 
   // Read below the keyboard layout and never grabbed, so whichever key this
   // is keeps doing whatever it normally does — which is the reason these are
@@ -78,11 +121,17 @@ Flickable {
 
   readonly property var modelChoices: {
     var out = []
-    if (root.foundWeights !== "")
-      out.push({ key: "reuse", size: "", note: root.t("first.reuse") })
+    // Named, not merely offered: "use what is here" with no statement of
+    // what is here is a choice you cannot check.
+    if (root.reuse.key !== "")
+      out.push({ key: "reuse", size: root.reuse.file,
+                 note: root.t("first.reuse") })
     // The default first, and the sizes are the catalogue's real ones — this
     // screen runs before omavoi is installed, so it cannot ask, and 3.0G was
-    // a decimal-megabyte figure for a 2.9 GiB file.
+    // a decimal-megabyte figure for a 2.9 GiB file. Qwen3-ASR's 2.3G is both
+    // of its files, the model and its audio encoder, which `model pull`
+    // fetches together.
+    out.unshift({ key: "ggml:qwen3-asr-1.7b", size: "2.3G", note: root.t("first.m.qwen") })
     out.push({ key: "ggml:large-v3-turbo", size: "1.5G", note: root.t("first.m.turbo") })
     out.push({ key: "ggml:large-v3-turbo-q5_0", size: "0.5G", note: root.t("first.m.light") })
     out.push({ key: "ggml:large-v3", size: "2.9G", note: root.t("first.m.large") })
@@ -97,10 +146,10 @@ Flickable {
   // Pinned to one commit, in one place. See DaemonSource.qml.
   DaemonSource { id: daemonSource }
   readonly property string repo: daemonSource.spec
-  // llama-cpp is here because a shipped mode already needs it: `prose` has a
-  // local LLM step out of the box, and adding one is the first thing anyone
-  // does. Without the binary the step falls through silently and the take
-  // looks like plain dictation with no clue why. 7 MB to download.
+  // llama-cpp runs the default speech model, Qwen3-ASR, as well as every
+  // local LLM step — `prose` has one out of the box, and adding one is the
+  // first thing anyone does. Without the binary the daemon cannot start on
+  // its default weights. 7 MB to download.
   // `ggml`, not `ggml-cpu`. Arch once shipped the CPU backend as its own
   // optional package; it is folded into `ggml` now, which declares both
   // `provides ggml-cpu` and `conflicts ggml-cpu`. Asking for the old name
@@ -112,7 +161,7 @@ Flickable {
                                    "llama-cpp", "xdotool"]
 
   readonly property var steps: {
-    var chosen = (root.model === "reuse") ? "ggml:large-v3-turbo" : root.model
+    var chosen = (root.model === "reuse") ? root.reuse.key : root.model
     // One pkexec, because polkit prompts for every call. When the input group
     // is also needed it joins the same shell line rather than asking twice —
     // and the line is printed in full below before anything runs.
@@ -169,6 +218,7 @@ Flickable {
 
   contentHeight: col.implicitHeight + pad * 2
   clip: true
+  ScrollBar.vertical: ScrollBar {}
 
   ColumnLayout {
     id: col
@@ -179,7 +229,7 @@ Flickable {
 
     OmText {
       text: root.t("first.title")
-      size: "title"
+      size: "heading"
       color: Color.foreground
     }
     OmText {
@@ -197,6 +247,7 @@ Flickable {
       visible: !root.running && !root.done
       OmText {
         text: "1  " + root.t("first.pick.language")
+        size: "subtitle"
         font.letterSpacing: 1
         color: root.lang === "" ? Color.accent : Color.muted
       }
@@ -222,6 +273,7 @@ Flickable {
       visible: !root.running && !root.done
       OmText {
         text: "2  " + root.t("first.pick.model")
+        size: "subtitle"
         font.letterSpacing: 1
         color: (root.lang !== "" && root.model === "") ? Color.accent : Color.muted
       }
@@ -232,7 +284,9 @@ Flickable {
           Layout.fillWidth: true
           spacing: Style.space(10)
           OmChip {
-            label: choice.key === "reuse" ? root.t("first.reuse.label") : choice.key
+            // The name the Models tab uses for it, without the file format.
+            label: choice.key === "reuse" ? root.t("first.reuse.label")
+                                          : choice.key.replace("ggml:", "")
             on: root.model === choice.key
             onClicked: root.model = choice.key
           }
@@ -258,6 +312,7 @@ Flickable {
       visible: !root.running && !root.done
       OmText {
         text: "3  " + root.t("first.pick.hotkey")
+        size: "subtitle"
         font.letterSpacing: 1
         color: (root.lang !== "" && root.model !== "" && root.hotkey === "")
                ? Color.accent : Color.muted
@@ -269,7 +324,7 @@ Flickable {
           model: root.hotkeyChoices
           OmChip {
             readonly property string code: modelData
-            label: code
+            label: Labels.hotkey(code, root.strings)
             on: root.hotkey === code
             onClicked: root.hotkey = code
           }
@@ -299,7 +354,7 @@ Flickable {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         text: root.t("first.group.needed")
-        color: "#e0af68"
+        color: tones.warn
       }
     }
 
@@ -312,6 +367,7 @@ Flickable {
                && root.hotkey !== ""
       OmText {
         text: "4  " + root.t("first.willrun")
+        size: "subtitle"
         font.letterSpacing: 1
         color: Color.muted
       }
@@ -321,38 +377,9 @@ Flickable {
         strings: root.strings
         steps: root.steps
         // The heading is written above, in the numbered sequence.
-        showPlan: false
+        showPlan: true
+        showHeading: false
         onFinished: root.finished()
-      }
-      Repeater {
-        model: root.steps
-        RowLayout {
-          readonly property var step: modelData
-          readonly property int idx: index
-          Layout.fillWidth: true
-          spacing: Style.space(8)
-          OmText {
-            Layout.preferredWidth: Style.space(16)
-            text: root.at > idx ? "✓" : (root.at === idx ? "▶" : "")
-            color: root.at > idx ? "#9ece6a" : Color.accent
-          }
-          OmText {
-            Layout.preferredWidth: Style.space(150)
-            text: step.label
-            color: root.at >= idx ? Color.foreground : Color.muted
-          }
-          OmText {
-            Layout.fillWidth: true
-            elide: Text.ElideRight
-            text: "$ " + step.argv.join(" ")
-            color: Qt.darker(Color.muted, 1.15)
-          }
-          OmText {
-            visible: step.root === true
-            text: root.t("first.needspassword")
-            color: "#e0af68"
-          }
-        }
       }
     }
 
@@ -366,9 +393,9 @@ Flickable {
       Layout.topMargin: Style.space(6)
       visible: root.dbStale && !root.done
       implicitHeight: staleCol.implicitHeight + Style.space(20)
-      color: Qt.rgba(0.88, 0.69, 0.41, 0.08)
+      color: Qt.rgba(tones.warn.r, tones.warn.g, tones.warn.b, 0.08)
       border.width: 1
-      border.color: "#e0af68"
+      border.color: tones.warn
       radius: Style.cornerRadius
 
       ColumnLayout {
@@ -381,11 +408,19 @@ Flickable {
         OmText {
           Layout.fillWidth: true
           wrapMode: Text.Wrap
-          text: root.tf("first.dbstale", Math.round(root.dbAgeDays))
-          color: "#e0af68"
+          // The age is its own sentence so the singular can be its own
+          // string: the count reads "%1 days" in the languages that inflect,
+          // and a database exactly one day old was told it was "1 days old".
+          text: (Math.round(root.dbAgeDays) === 1
+                 ? root.t("first.dbstale.age1")
+                 : root.tf("first.dbstale.age", Math.round(root.dbAgeDays)))
+                + " " + root.t("first.dbstale")
+          color: tones.warn
         }
         Button {
           text: root.t("first.updatebtn")
+          bordered: true
+          fontSize: Style.font.caption
           onClicked: {
             updater.running = true
             // The database changes under us, so what we know about it does not
@@ -411,6 +446,7 @@ Flickable {
       spacing: Style.space(10)
       Button {
         visible: !root.running && !root.done
+        bordered: true
         enabled: root.lang !== "" && root.model !== "" && root.hotkey !== ""
         text: root.failure === "" ? root.t("first.install") : root.t("first.retry")
         onClicked: root.begin()
@@ -444,7 +480,7 @@ Flickable {
         visible: root.done
         text: root.t("first.done")
         size: "body"
-        color: "#9ece6a"
+        color: tones.good
       }
       Item { Layout.fillWidth: true }
     }

@@ -154,12 +154,9 @@ ColumnLayout {
 
   spacing: Style.space(8)
 
-  OmText {
-    text: root.t("up.title")
-    font.letterSpacing: 1
-    color: Color.muted
-  }
+  Tones { id: tones }
 
+  // The title is the settings page's, as every section's is there.
   OmText {
     Layout.fillWidth: true
     wrapMode: Text.Wrap
@@ -168,7 +165,7 @@ ColumnLayout {
           : root.pluginError !== "" ? root.pluginError
           : root.t("up.unknown")
     size: "body"
-    color: root.behind > 0 || root.pluginError !== "" ? "#e0af68"
+    color: root.behind > 0 || root.pluginError !== "" ? tones.warn
                                                       : Color.foreground
   }
 
@@ -183,7 +180,7 @@ ColumnLayout {
     Layout.maximumWidth: Style.space(760)
     wrapMode: Text.Wrap
     text: root.t("up.daemon.blind")
-    color: Qt.darker(Color.muted, 1.15)
+    color: Color.muted
   }
 
   // Said before the button, because the button cannot fix it and the message
@@ -192,11 +189,7 @@ ColumnLayout {
     visible: root.pluginDirty
     Layout.fillWidth: true
     wrapMode: Text.Wrap
-    // The advice has to name the repository, and "checkout -- ." was wrong
-    // anyway: it restores modified files and leaves untracked ones behind,
-    // which still blocks the fast-forward.
-    text: root.tf("up.dirty",
-                  "https://github.com/BlackKingBarOrg/omavoi")
+    text: root.t("up.dirty")
     color: Color.urgent
   }
 
@@ -216,11 +209,29 @@ ColumnLayout {
     spacing: Style.space(10)
     Button {
       visible: !plan.running
+      bordered: true
+      fontSize: Style.font.caption
       enabled: !root.pluginDirty
       text: plan.done ? root.t("up.again")
             : plan.failure !== "" ? root.t("first.retry")
             : root.t("up.run")
-      onClicked: { plan.reset(); plan.begin() }
+      // "Check again" used to re-run the whole plan -- reinstall the plugin,
+      // reinstall the daemon, re-run install.sh, restart the unit -- behind a
+      // label that promises a question. After a finished update the only
+      // honest thing that button can do is ask the question again: reset the
+      // runner back to its idle shape and re-probe. The Update button comes
+      // back with it, so running it twice is still one click away.
+      onClicked: {
+        if (plan.done) { plan.reset(); root.refresh() }
+        else { plan.reset(); plan.begin() }
+      }
+    }
+    Button {
+      visible: root.pluginDirty && !plan.running
+      text: root.t("up.again")
+      bordered: true
+      fontSize: Style.font.caption
+      onClicked: root.refresh()
     }
     OmText {
       visible: plan.running
@@ -234,7 +245,7 @@ ColumnLayout {
       visible: plan.done
       text: root.t("up.done")
       size: "body"
-      color: "#9ece6a"
+      color: tones.good
     }
     OmText {
       visible: plan.failure !== ""

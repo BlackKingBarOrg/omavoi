@@ -17,16 +17,22 @@ import qs.Ui
 // squeezing them onto one line elides the explanation. The speech column has
 // spare room underneath, so it costs nothing there.
 //
-// Six slots, and both columns fill all six:
+// Six slots:
 //
 //                 speech                        LLM
-//   selected      the chosen engine             a configuration in use
-//   running       the engine actually up        a server actually up
+//   selected      the chosen engine             —
+//   running       the engine actually up        —
 //   name          本地 · Vulkan                 系统 agent
 //   secondary     whisper.cpp                   claude
 //   detail        ggml weights, which GPUs      what this route is
 //   status        running                       running / not started / no key
 //   note          package size                  which modes use it
+//
+// A frame is a choice made on this page, and nowhere else in the console
+// means anything different by one. The speech engine is chosen here. Which
+// route an LLM step takes is chosen on the Modes page, one mode at a time, so
+// an LLM card is never framed — framing "in use" had two cards lit at once
+// and no way to tell from either which one the next take would go through.
 Rectangle {
   id: card
 
@@ -48,6 +54,9 @@ Rectangle {
   property bool selectable: false
   property string actionLabel: ""
   property bool actionOn: false
+  // Hold the action's place on a card that has none, so a group of cards
+  // where only one has a button still lines its columns up.
+  property bool reserveAction: false
 
   signal chosen()
   signal action()
@@ -75,6 +84,10 @@ Rectangle {
     // The dot is the choice; the ▶ beside it is whether the choice is what is
     // actually up. They coincide most of the time, and the times they do not
     // are the ones worth seeing.
+    //
+    // Both go with the choice. A card with nothing to choose says "running"
+    // in its status column already, and an empty ▶ column held its name off
+    // the edge every other name on the page starts from.
     Rectangle {
       Layout.alignment: Qt.AlignVCenter
       visible: card.selectable
@@ -87,6 +100,7 @@ Rectangle {
     OmText {
       Layout.alignment: Qt.AlignVCenter
       Layout.preferredWidth: Style.space(12)
+      visible: card.selectable
       text: card.running ? "▶" : ""
       color: Color.accent
     }
@@ -125,24 +139,36 @@ Rectangle {
       text: card.status
       color: card.statusColor
     }
-    // Wide enough for the longest note either column has — "约 2.2 GB 的
-    // wheel 包" — because it was eliding to "约 2.2 GB 的 wh…". Fixed rather
-    // than content-sized so the status column beside it lands in the same
-    // place on every card.
+    // Fixed width rather than content-sized, so the status column beside it
+    // lands in the same place on every card — but wrapping rather than
+    // eliding, because one of the notes this carries is "audio leaves this
+    // machine" and it was reaching the screen as "audio leaves this ma…".
+    // A privacy claim is not a thing to cut off mid-word to keep a column
+    // straight.
     OmText {
       Layout.alignment: Qt.AlignVCenter
-      Layout.preferredWidth: Style.space(132)
+      Layout.preferredWidth: Style.space(150)
       horizontalAlignment: Text.AlignRight
+      wrapMode: Text.Wrap
+      maximumLineCount: 2
       elide: Text.ElideRight
       text: card.note
       color: card.noteColor
     }
-    OmChip {
+    Item {
+      visible: card.actionLabel !== "" || card.reserveAction
       Layout.alignment: Qt.AlignVCenter
-      visible: card.actionLabel !== ""
-      label: card.actionLabel
-      on: card.actionOn
-      onClicked: card.action()
+      Layout.preferredWidth: Style.space(64)
+      implicitHeight: actionChip.implicitHeight
+      OmChip {
+        id: actionChip
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        visible: card.actionLabel !== ""
+        label: card.actionLabel
+        on: card.actionOn
+        onClicked: card.action()
+      }
     }
   }
 

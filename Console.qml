@@ -22,7 +22,14 @@ Item {
   // never fired, and the console kept claiming everything was fine.
   property var setupReport: ({ ready: false, done: 0, total: 5, steps: [] })
   property var takes: []
+  property int historyLimit: 40
+  property bool historyHasMore: false
   property int selected: 0
+  // Which row the next history load should land on. -1 means the newest,
+  // which is right for every load except the one after a delete: there, the
+  // row you were on is gone and what you want to be looking at is whatever
+  // took its place.
+  property int keepSelected: -1
   property var modesData: ({ modes: [], llm: [] })
   property var modelsData: ({ models: [] })
   property var dictData: ({ rules: [] })
@@ -126,7 +133,13 @@ Item {
     opened = true
     refresh()
   }
-  function close() { opened = false }
+  // The menu goes with it. Closing the console leaves the history tab
+  // mounted, so a menu left open would still be open on the next opening,
+  // over a list that has moved on since.
+  function close() {
+    historyView.dismissMenu()
+    opened = false
+  }
   function toggle() { opened ? close() : open("") }
 
   function refresh() {
@@ -156,8 +169,7 @@ Item {
   // A command changes config on disk, so everything on screen is re-read
   // after it rather than guessed at.
   function applyArgs(argv) {
-    argRunner.command = argv
-    argRunner.running = true
+    applyBatch([argv])
   }
 
   function apply(cmd) {
@@ -169,13 +181,17 @@ Item {
       pulling = next
       slowPoll.restart()
     }
-    applier.command = ["bash", "-lc", cmd]
-    applier.running = true
+    applyArgs(["bash", "-lc", cmd])
   }
 
-  onTabChanged: if (opened && ready) loadTab()
+  onTabChanged: {
+    historyView.dismissMenu()
+    if (opened && ready) loadTab()
+  }
 
   IpcLink { id: link }
+
+  Tones { id: tones }
 
   Strings {
     id: strings
@@ -211,12 +227,18 @@ Item {
 
   // ggml weights another tool already downloaded. Found rather than fetched:
   // three gigabytes is not worth having twice.
+  //
+  // Several candidates, not one. `head -1` returned whatever sorted first —
+  // which the second glob makes any .bin in our own store, `ggml-base.bin`
+  // included — and the first-run screen then offered "use what is here" and
+  // selected large-v3-turbo regardless. The screen picks the first line it
+  // recognises now, so what it offers is what it found.
   property string foundWeights: ""
   Process {
     id: probeWeights
     command: ["sh", "-lc",
               "ls -1 \"$HOME\"/.local/share/*/models/ggml-large-v3*.bin " +
-              "\"$HOME\"/.local/share/omavoi/models/ggml/*.bin 2>/dev/null | head -1"]
+              "\"$HOME\"/.local/share/omavoi/models/ggml/*.bin 2>/dev/null | head -8"]
     stdout: StdioCollector {
       onStreamFinished: root.foundWeights = text.trim()
     }
@@ -242,58 +264,103 @@ Item {
 
   Process {
     id: histProc
-    command: ["omavoi", "history", "-n", "40", "--json"]
+    command: ["omavoi", "history", "-n", String(root.historyLimit + 1), "--json"]
     stdout: StdioCollector {
       onStreamFinished: {
         try {
           var list = JSON.parse(text)
-          root.takes = list.reverse()
-          root.selected = 0
+          root.historyHasMore = list.length > root.historyLimit
+          root.takes = list.reverse().slice(0, root.historyLimit)
+          root.selected = root.keepSelected < 0 ? 0
+                          : Math.max(0, Math.min(root.keepSelected,
+                                                 root.takes.length - 1))
         } catch (e) { root.takes = [] }
+        root.keepSelected = -1
       }
     }
   }
 
-  // What the last command said when it refused. Both runners threw stderr
-  // away and returned to the screen, so a `config set` that was refused —
-  // a key no keyboard emits, a model not in the catalogue, a number out of
-  // range — changed nothing and said nothing, and the only sign was a label
-  // that did not move. Every one of those commands prints a reason.
+  // Serialize writes so rapid clicks and multi-field forms cannot lose a
+  // command. Each action reports back to the tab that submitted it.
+  property var jobs: []
+  property var currentJob: null
+  property int commandIndex: 0
+  property bool reloading: false
+  property bool restartRequired: false
+  property var feedback: ({})
+  property bool feedbackDetails: false
+  readonly property var currentFeedback: feedback[tab] || ({})
+  readonly property bool saving: currentJob !== null || jobs.length > 0
   property string lastError: ""
 
+  function report(owner, state, detail) {
+    var next = Object.assign({}, root.feedback)
+    next[owner] = { state: state, detail: detail || "" }
+    root.feedback = next
+    root.feedbackDetails = false
+  }
+  function applyBatch(commands) {
+    if (!commands || !commands.length) return
+    // Recording settings only: the microphone is opened once, at start. The
+    // voice model is switched by the reload that follows every job, and the
+    // reload says so when it could not.
+    var needsRestart = commands.some(function(a) {
+      return /omavoi config set audio\./.test(a.join(" "))
+    })
+    var restarts = commands.some(function(a) { return a.join(" ").indexOf("systemctl --user restart omavoid") >= 0 })
+    root.jobs = root.jobs.concat([{ owner: root.tab, commands: commands,
+                                  needsRestart: needsRestart, restarts: restarts }])
+    root.report(root.tab, "saving", "")
+    queueNext.restart()
+  }
+  function nextJob() {
+    if (root.currentJob || !root.jobs.length) return
+    root.currentJob = root.jobs[0]
+    root.jobs = root.jobs.slice(1)
+    root.report(root.currentJob.owner, "saving", "")
+    root.commandIndex = 0
+    root.reloading = false
+    mutation.command = root.currentJob.commands[0]
+    mutation.running = true
+  }
+  function finishJob(state, detail) {
+    root.report(root.currentJob.owner, state, detail)
+    root.currentJob = null
+    root.pulling = ({})
+    root.refresh()
+    queueNext.restart()
+  }
+  Timer { id: queueNext; interval: 0; onTriggered: root.nextJob() }
+  Timer { id: nextCommand; interval: root.reloading && root.currentJob && root.currentJob.restarts ? 1400 : 0; onTriggered: mutation.running = true }
   Process {
-    id: applier
-    stderr: StdioCollector { id: applierErr }
-    onExited: function (code, status) {
-      root.pulling = ({})
-      root.lastError = code === 0 ? "" : String(applierErr.text || "").trim()
-      root.settle()
+    id: mutation
+    stderr: StdioCollector { id: mutationErr }
+    onExited: function(code, status) {
+      var why = String(mutationErr.text || "").replace(/\x1b\[[0-9;]*m/g, "").trim()
+      if (root.reloading) {
+        // 2 is a voice model that was tried and would not load: the previous
+        // one is still in use, and `why` says what went wrong. 1 is a
+        // daemon that is not running.
+        root.finishJob(code === 0 ? "saved" : code === 2 ? "failed" : "pending", why)
+        return
+      }
+      if (code !== 0) {
+        root.lastError = why
+        root.finishJob("failed", why)
+        return
+      }
+      root.lastError = ""
+      if (root.currentJob.needsRestart) root.restartRequired = true
+      if (root.currentJob.restarts) root.restartRequired = false
+      root.commandIndex++
+      if (root.commandIndex < root.currentJob.commands.length) {
+        mutation.command = root.currentJob.commands[root.commandIndex]
+      } else {
+        root.reloading = true
+        mutation.command = ["omavoi", "reload"]
+      }
+      nextCommand.restart()
     }
-  }
-
-  // Anything carrying user text goes as argv, never through a shell: a prompt
-  // has spaces, quotes and newlines in it, and building a command line out of
-  // that is a quoting bug waiting to happen.
-  Process {
-    id: argRunner
-    stderr: StdioCollector { id: argRunnerErr }
-    onExited: function (code, status) {
-      root.lastError = code === 0 ? "" : String(argRunnerErr.text || "").trim()
-      root.settle()
-    }
-  }
-
-  // The daemon reads its config once at startup. Without this every edit made
-  // here writes to disk and changes nothing until the next restart — which is
-  // exactly how a mode with an LLM step can sit there running zero steps.
-  Process {
-    id: reloader
-    command: ["omavoi", "reload"]
-    onExited: function (code, status) { root.refresh() }
-  }
-
-  function settle() {
-    reloader.running = true
   }
 
   // A download says nothing until it finishes, so ask the catalogue what it
@@ -348,6 +415,46 @@ Item {
     runner.running = true
   }
 
+  // Same rule as argRunner above, for the commands that are not settings:
+  // copying a take hands a whole dictated sentence to wl-copy.
+  Process { id: argvRunner }
+  function runArgv(argv) {
+    argvRunner.command = argv
+    argvRunner.running = true
+  }
+
+  // Why the last delete was refused. Its own property rather than
+  // `lastError`, which the settings tab shows: a refused `config set` has
+  // nothing to do with the history tab, and a refused delete has nothing to
+  // do with settings.
+  property string historyError: ""
+
+  // The two commands that change the history. Deliberately not `applyArgs`:
+  // that one reloads the daemon's config afterwards and re-reads every tab,
+  // and the history is not config -- there is nothing for the daemon to pick
+  // up, and nothing else on screen that a deleted take changes.
+  Process {
+    id: histEdit
+    stderr: StdioCollector { id: histEditErr }
+    onExited: function (code, status) {
+      root.historyError = code === 0 ? "" : String(histEditErr.text || "").trim()
+      histProc.running = true
+    }
+  }
+
+  function removeTake(id) {
+    if (!id) return
+    root.keepSelected = root.selected
+    histEdit.command = ["omavoi", "history", "rm", String(id)]
+    histEdit.running = true
+  }
+
+  function clearHistory() {
+    root.keepSelected = -1
+    histEdit.command = ["omavoi", "history", "clear"]
+    histEdit.running = true
+  }
+
   PanelWindow {
     id: panel
     visible: root.opened
@@ -360,7 +467,17 @@ Item {
     Item {
       anchors.fill: parent
       focus: true
-      Keys.onEscapePressed: root.close()
+      // Innermost first. The dialog takes Enter and the arrows as well as
+      // Escape, and an Enter that reached the console behind it would be
+      // answering a question nobody could see.
+      Keys.onPressed: function (event) {
+        if (root.tab === "modes" && modesView.handleKey(event)) { event.accepted = true; return }
+        if (confirmClear.handleKey(event)) { event.accepted = true; return }
+        if (event.key === Qt.Key_Escape) {
+          if (!historyView.dismissMenu()) root.close()
+          event.accepted = true
+        }
+      }
 
       MouseArea {
         anchors.fill: parent
@@ -380,16 +497,32 @@ Item {
         // Swallow clicks so the backdrop dismissal does not fire through.
         MouseArea { anchors.fill: parent }
 
+        // Inside the border, not over it. A Rectangle paints its border
+        // beneath its children, and the header and the history list are
+        // opaque, so the accent frame showed on the right and along the
+        // bottom of the detail pane and nowhere else.
         ColumnLayout {
           anchors.fill: parent
+          anchors.margins: card.border.width
           spacing: 0
 
           // ---- header -------------------------------------------------
           Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Style.space(44)
+            // The card's own rounding, less the border, so a theme that
+            // rounds its windows gets a header that follows the corner.
+            topLeftRadius: Math.max(0, card.radius - card.border.width)
+            topRightRadius: Math.max(0, card.radius - card.border.width)
             color: Qt.darker(Color.popups.background, 1.25)
 
+            // Everything but the spacer at its own width, and the spacer the
+            // only thing that grows. Where the row is short of room -- German,
+            // French or Vietnamese on a 1366-pixel screen -- the tabs' padding
+            // and the language picker give some up, and the state never does:
+            // it is the one thing here that is news. Items a layout does not
+            // fill are fixed at their preferred width, so before this the row
+            // simply ran past the card and the state was cut off at the border.
             RowLayout {
               anchors.fill: parent
               anchors.leftMargin: Style.space(18)
@@ -405,12 +538,17 @@ Item {
 
               RowLayout {
                 Layout.fillHeight: true
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 spacing: 0
                 visible: root.ready
                 Repeater {
                   model: root.tabs
                   Item {
                     Layout.fillHeight: true
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: tabLabel.implicitWidth + Style.space(12)
+                    Layout.maximumWidth: implicitWidth
                     implicitWidth: tabLabel.implicitWidth + Style.space(30)
                     OmText {
                       id: tabLabel
@@ -441,7 +579,11 @@ Item {
               Dropdown {
                 id: languagePicker
                 Layout.alignment: Qt.AlignVCenter
+                Layout.fillWidth: true
                 Layout.preferredWidth: Style.space(150)
+                Layout.maximumWidth: Style.space(150)
+                // "Tiếng Việt", the longest name on the list, still fits.
+                Layout.minimumWidth: Style.space(110)
                 visible: root.ready
                 showLabel: false
                 // The code is the value, so what comes back from `changed`
@@ -475,8 +617,51 @@ Item {
                                                   : strings.t("state." + link.state))
                       : (strings.t("setup.prefix") + root.setupReport.done
                          + "/" + root.setupReport.total)
-                color: root.ready && link.state !== "stopped" ? "#9ece6a" : "#e0af68"
+                color: root.ready && link.state !== "stopped" ? tones.good : tones.warn
               }
+            }
+          }
+
+          ColumnLayout {
+            visible: root.ready && (root.currentFeedback.state !== undefined || root.restartRequired)
+            Layout.fillWidth: true
+            Layout.leftMargin: root.pad
+            Layout.rightMargin: root.pad
+            Layout.topMargin: Style.space(8)
+            Layout.bottomMargin: Style.space(8)
+            spacing: Style.space(5)
+            RowLayout {
+              Layout.fillWidth: true
+              OmText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: root.currentFeedback.state === "failed" ? strings.t("feedback.failed")
+                    : root.currentFeedback.state === "saving" ? strings.t("feedback.saving")
+                    : root.restartRequired ? strings.t("feedback.restart")
+                    : root.currentFeedback.state === "pending" ? strings.t("feedback.pending")
+                    : strings.t("feedback.saved")
+                color: root.currentFeedback.state === "failed" ? Color.urgent
+                     : root.restartRequired || root.currentFeedback.state === "pending" ? tones.warn : Color.foreground
+              }
+              Button {
+                visible: root.restartRequired || root.currentFeedback.state === "pending"
+                text: strings.t("set.restart")
+                bordered: true; fontSize: Style.font.caption
+                enabled: !root.saving && link.state !== "recording" && link.state !== "transcribing"
+                onClicked: root.applyArgs(["systemctl", "--user", "restart", "omavoid"])
+              }
+              Button {
+                visible: !!root.currentFeedback.detail
+                text: strings.t("feedback.details")
+                bordered: true; fontSize: Style.font.caption
+                onClicked: root.feedbackDetails = !root.feedbackDetails
+              }
+            }
+            OmText {
+              visible: root.feedbackDetails && !!root.currentFeedback.detail
+              Layout.fillWidth: true; wrapMode: Text.Wrap
+              text: root.currentFeedback.detail || ""
+              color: Color.muted
             }
           }
 
@@ -513,21 +698,28 @@ Item {
 
           // ---- history ------------------------------------------------
           HistoryView {
+            id: historyView
             visible: root.ready && root.tab === "history"
             Layout.fillWidth: true
             Layout.fillHeight: true
             strings: strings
             takes: root.takes
+            hasMore: root.historyHasMore
+            loading: histProc.running
+            onLoadMore: { root.keepSelected = root.selected; root.historyLimit += 40; histProc.running = true }
             selected: root.selected
             pad: root.pad
             hotkey: link.hotkey
+            error: root.historyError
             onPick: function (i) { root.selected = i }
-            onRun: function (cmd) { root.run(cmd) }
+            onRunArgs: function (a) { root.runArgv(a) }
+            onRemove: function (id) { root.removeTake(id) }
           }
 
 
           // ---- modes / models / dictionary / settings -----------------
           ModesView {
+            id: modesView
             strings: strings
             visible: root.ready && root.tab === "modes"
             Layout.fillWidth: true
@@ -545,11 +737,14 @@ Item {
             Layout.fillHeight: true
             payload: root.modelsData
             pulling: root.pulling
+            saving: root.saving
+            onCommandBatch: function(commands) { root.applyBatch(commands) }
             onCommand: function (c) { root.apply(c) }
             onCommandArgs: function (a) { root.applyArgs(a) }
           }
 
           DictionaryView {
+            onChanged: root.refresh()
             strings: strings
             visible: root.ready && root.tab === "dictionary"
             Layout.fillWidth: true
@@ -570,10 +765,34 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             cfg: root.configData
+            recordingBusy: link.state === "recording" || link.state === "transcribing"
             setupReport: root.setupReport
-            lastError: root.lastError
             onCommand: function (c) { root.apply(c) }
             onCommandArgs: function (a) { root.applyArgs(a) }
+            onClearHistory: confirmClear.opened = true
+          }
+        }
+
+        // The one destructive thing in this console that asks first.
+        // Removing a mode, a model or a dictionary rule is one click here
+        // and always has been -- each of those can be written again or
+        // downloaded again. Every take you have ever dictated cannot.
+        //
+        // A child of the card rather than of the settings tab, because that
+        // tab is a Flickable: inside it the dialog would scroll with the
+        // page and be clipped by it.
+        ConfirmDialog {
+          id: confirmClear
+          objectName: "clearHistoryDialog"
+          anchors.fill: parent
+          z: 100
+          message: strings.t("set.clear.confirm")
+          cancelText: strings.t("set.clear.cancel")
+          confirmText: strings.t("set.clear.go")
+          onCanceled: confirmClear.opened = false
+          onConfirmed: {
+            confirmClear.opened = false
+            root.clearHistory()
           }
         }
       }
